@@ -1,45 +1,51 @@
----
-# Распаковка .zip архива через Ansible
-# Запуск: ansible-playbook -i localhost, -c local main.yml
-#   с другими путями: -e zip_src=/путь/archive.zip -e zip_dest=/путь/куда
+name: Build RuClans
 
-- name: Распаковать zip-архив
-  hosts: all
-  become: false
-  vars:
-    zip_src: "/home/user/RuClans-source.zip"   # путь к архиву
-    zip_dest: "/home/user/RuClans"             # куда распаковать
-    zip_remote_src: true                       # true - архив уже лежит на целевой машине
-                                               # false - архив лежит рядом с playbook и будет скопирован
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
 
-  tasks:
-    - name: Установить unzip (нужен модулю unarchive)
-      ansible.builtin.package:
-        name: unzip
-        state: present
-      become: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Скачать репозиторий
+        uses: actions/checkout@v4
 
-    - name: Создать папку назначения
-      ansible.builtin.file:
-        path: "{{ zip_dest }}"
-        state: directory
-        mode: "0755"
+      - name: Распаковать zip-архив
+        run: |
+          ZIP=$(ls *.zip 2>/dev/null | head -n 1)
+          if [ -z "$ZIP" ]; then
+            echo "::error::В корне репозитория нет .zip файла"
+            exit 1
+          fi
+          echo "Распаковываю: $ZIP"
+          mkdir -p unpacked
+          unzip -o "$ZIP" -d unpacked
+          find unpacked -maxdepth 3 | head -50
 
-    - name: Распаковать архив
-      ansible.builtin.unarchive:
-        src: "{{ zip_src }}"
-        dest: "{{ zip_dest }}"
-        remote_src: "{{ zip_remote_src }}"
-        creates: "{{ zip_dest }}/.unpacked"     # повторный запуск не будет распаковывать заново
-      register: unzip_result
+      - name: Найти pom.xml
+        id: pom
+        run: |
+          POM=$(find unpacked -name pom.xml | head -n 1)
+          if [ -z "$POM" ]; then
+            echo "::error::pom.xml не найден в архиве"
+            exit 1
+          fi
+          echo "dir=$(dirname "$POM")" >> "$GITHUB_OUTPUT"
 
-    - name: Поставить метку, что распаковка выполнена
-      ansible.builtin.file:
-        path: "{{ zip_dest }}/.unpacked"
-        state: touch
-        mode: "0644"
-      when: unzip_result.changed
+      - name: Установить Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
 
-    - name: Показать результат
-      ansible.builtin.debug:
-        msg: "Архив {{ zip_src }} распакован в {{ zip_dest }}"
+      - name: Собрать плагин
+        working-directory: ${{ steps.pom.outputs.dir }}
+        run: mvn -B package
+
+      - name: Сохранить jar
+        uses: actions/upload-artifact@v4
+        with:
+          name: RuClans-jar
+          path: ${{ steps.pom.outputs.dir }}/target/*.jar
