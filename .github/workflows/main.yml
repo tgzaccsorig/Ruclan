@@ -1,0 +1,45 @@
+---
+# Распаковка .zip архива через Ansible
+# Запуск: ansible-playbook -i localhost, -c local main.yml
+#   с другими путями: -e zip_src=/путь/archive.zip -e zip_dest=/путь/куда
+
+- name: Распаковать zip-архив
+  hosts: all
+  become: false
+  vars:
+    zip_src: "/home/user/RuClans-source.zip"   # путь к архиву
+    zip_dest: "/home/user/RuClans"             # куда распаковать
+    zip_remote_src: true                       # true - архив уже лежит на целевой машине
+                                               # false - архив лежит рядом с playbook и будет скопирован
+
+  tasks:
+    - name: Установить unzip (нужен модулю unarchive)
+      ansible.builtin.package:
+        name: unzip
+        state: present
+      become: true
+
+    - name: Создать папку назначения
+      ansible.builtin.file:
+        path: "{{ zip_dest }}"
+        state: directory
+        mode: "0755"
+
+    - name: Распаковать архив
+      ansible.builtin.unarchive:
+        src: "{{ zip_src }}"
+        dest: "{{ zip_dest }}"
+        remote_src: "{{ zip_remote_src }}"
+        creates: "{{ zip_dest }}/.unpacked"     # повторный запуск не будет распаковывать заново
+      register: unzip_result
+
+    - name: Поставить метку, что распаковка выполнена
+      ansible.builtin.file:
+        path: "{{ zip_dest }}/.unpacked"
+        state: touch
+        mode: "0644"
+      when: unzip_result.changed
+
+    - name: Показать результат
+      ansible.builtin.debug:
+        msg: "Архив {{ zip_src }} распакован в {{ zip_dest }}"
